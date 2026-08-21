@@ -10,11 +10,12 @@ The benchmark drops primitives onto a maple-colored plane representing the
 rolling objects on the drop surface. The benchmark uses a 5 cm sphere and
 cuboid plus bottle-sized capsule and cylinder primitives. The bottle primitives
 approximate Arena's scaled ketchup bottle at 5 cm wide and 18 cm tall. Each
-body has a mass of 0.1 kg. Three experiments are available:
+body has a mass of 0.1 kg. Four experiments mirror the Arena layouts:
 
-1. Drop four primitives with lateral separation and no initial contact.
-2. Drop four primitives as one connected contact group.
-3. Drop ten primitives as stacked contact clutter that collapses into a pile.
+1. Drop two primitives with lateral separation and no initial contact.
+2. Drop two primitives as one contact pair.
+3. Drop ten primitives with no initial contact.
+4. Drop ten primitives as one connected contact pile.
 
 .. code-block:: bash
 
@@ -56,7 +57,7 @@ _PRIMITIVE_TYPES = {
     "box_3": "box",
 }
 _PRIMITIVE_NAMES = tuple(_PRIMITIVE_TYPES)
-_FOUR_PRIMITIVE_NAMES = _PRIMITIVE_NAMES[:4]
+_TWO_PRIMITIVE_NAMES = ("sphere", "cylinder")
 _PRIMITIVE_MASS_KG = 0.1
 _LINEAR_DAMPING = 0.05
 _ANGULAR_DAMPING = 0.005
@@ -77,7 +78,6 @@ _BIN_WALL_THICKNESS_M = 0.02
 _BIN_WALL_HEIGHT_M = 0.10
 _BIN_WALL_COLOR_RGB = (0.58, 0.38, 0.20)
 _BOX_TILT_RAD = math.radians(20.0)
-_CAPSULE_TILT_RAD = math.radians(35.0)
 _CYLINDER_TILT_RAD = math.radians(-25.0)
 _PARKED_Z_M = -10.0
 _VIEWER_LOOKAT = (0.0, 0.0, 0.08)
@@ -92,14 +92,6 @@ def _x_axis_quaternion(angle_rad: float) -> tuple[float, float, float, float]:
 def _y_axis_quaternion(angle_rad: float) -> tuple[float, float, float, float]:
     """Return an XYZW quaternion for a Y-axis rotation [rad]."""
     return (0.0, math.sin(angle_rad / 2.0), 0.0, math.cos(angle_rad / 2.0))
-
-
-_FOUR_PRIMITIVE_ROTATIONS_XYZW = {
-    "sphere": (0.0, 0.0, 0.0, 1.0),
-    "box": _x_axis_quaternion(_BOX_TILT_RAD),
-    "capsule": _x_axis_quaternion(_CAPSULE_TILT_RAD),
-    "cylinder": _x_axis_quaternion(_CYLINDER_TILT_RAD),
-}
 
 
 @dataclass(frozen=True)
@@ -189,14 +181,15 @@ def make_drop_layout(experiment: int, drop_height_m: float) -> DropLayout:
     """Create one primitive drop layout.
 
     Args:
-        experiment: Experiment number: 1 (separate), 2 (contact), or 3 (pile).
+        experiment: Experiment number: 1 (two separate), 2 (two in contact),
+            3 (ten separate), or 4 (ten in contact).
         drop_height_m: Initial clearance beneath each primitive [m].
 
     Returns:
         The selected initial primitive layout.
 
     Raises:
-        ValueError: If ``experiment`` is not 1, 2, or 3.
+        ValueError: If ``experiment`` is not 1, 2, 3, or 4.
     """
 
     def position(name: str, x: float, y: float, tilt_rad: float) -> tuple[float, float, float]:
@@ -204,41 +197,65 @@ def make_drop_layout(experiment: int, drop_height_m: float) -> DropLayout:
 
     if experiment == 1:
         return DropLayout(
-            name="primitives_separate",
-            description="Four stable Newton primitives dropped separately with no initial contact.",
+            name="two_primitives_separate",
+            description="A sphere and bottle-sized cylinder dropped separately with no initial contact.",
             positions_xyz_m={
-                "sphere": position("sphere", -0.12, -0.04, 0.0),
-                "box": position("box", -0.04, -0.04, _BOX_TILT_RAD),
-                "capsule": position("capsule", 0.04, 0.04, _CAPSULE_TILT_RAD),
-                "cylinder": position("cylinder", 0.12, 0.04, _CYLINDER_TILT_RAD),
+                "sphere": position("sphere", -0.12, 0.0, 0.0),
+                "cylinder": position("cylinder", 0.12, 0.0, _CYLINDER_TILT_RAD),
             },
-            rotations_xyzw=dict(_FOUR_PRIMITIVE_ROTATIONS_XYZW),
-            active_primitive_names=_FOUR_PRIMITIVE_NAMES,
+            rotations_xyzw={
+                "sphere": (0.0, 0.0, 0.0, 1.0),
+                "cylinder": _x_axis_quaternion(_CYLINDER_TILT_RAD),
+            },
+            active_primitive_names=_TWO_PRIMITIVE_NAMES,
             initial_contact_pairs=(),
         )
     if experiment == 2:
-        contact_distance = _primitive_spec("sphere").contact_radius_m + _primitive_spec("box").contact_radius_m
+        contact_distance = _primitive_spec("sphere").contact_radius_m + _primitive_spec("cylinder").contact_radius_m
         half_contact_distance = contact_distance / 2.0
-        rotations = {name: (0.0, 0.0, 0.0, 1.0) for name in _FOUR_PRIMITIVE_NAMES}
         return DropLayout(
-            name="primitives_contact",
-            description="Four primitives dropped as one compact connected contact group.",
+            name="two_primitives_contact",
+            description="A sphere and bottle-sized cylinder dropped as one contact pair.",
             positions_xyz_m={
-                "sphere": position("sphere", -half_contact_distance, -half_contact_distance, 0.0),
-                "box": position("box", half_contact_distance, -half_contact_distance, 0.0),
-                "capsule": position("capsule", -half_contact_distance, half_contact_distance, 0.0),
-                "cylinder": position("cylinder", half_contact_distance, half_contact_distance, 0.0),
+                "sphere": position("sphere", -half_contact_distance, 0.0, 0.0),
+                "cylinder": position("cylinder", half_contact_distance, 0.0, 0.0),
             },
-            rotations_xyzw=rotations,
-            active_primitive_names=_FOUR_PRIMITIVE_NAMES,
-            initial_contact_pairs=(
-                ("sphere", "box"),
-                ("sphere", "capsule"),
-                ("box", "cylinder"),
-                ("capsule", "cylinder"),
-            ),
+            rotations_xyzw={name: (0.0, 0.0, 0.0, 1.0) for name in _TWO_PRIMITIVE_NAMES},
+            active_primitive_names=_TWO_PRIMITIVE_NAMES,
+            initial_contact_pairs=(("sphere", "cylinder"),),
         )
     if experiment == 3:
+        return DropLayout(
+            name="ten_primitives_separate",
+            description="Ten primitives dropped separately with no initial contact.",
+            positions_xyz_m={
+                "sphere": position("sphere", -0.12, -0.10, 0.0),
+                "box": position("box", -0.04, -0.10, _BOX_TILT_RAD),
+                "capsule": position("capsule", 0.04, -0.10, 0.0),
+                "cylinder": position("cylinder", 0.12, -0.10, 0.0),
+                "sphere_2": position("sphere_2", -0.12, 0.0, 0.0),
+                "box_2": position("box_2", -0.04, 0.0, -_BOX_TILT_RAD),
+                "capsule_2": position("capsule_2", 0.04, 0.0, 0.0),
+                "cylinder_2": position("cylinder_2", 0.12, 0.0, 0.0),
+                "sphere_3": position("sphere_3", -0.04, 0.10, 0.0),
+                "box_3": position("box_3", 0.04, 0.10, _BOX_TILT_RAD),
+            },
+            rotations_xyzw={
+                "sphere": (0.0, 0.0, 0.0, 1.0),
+                "box": _x_axis_quaternion(_BOX_TILT_RAD),
+                "capsule": (0.0, 0.0, 0.0, 1.0),
+                "cylinder": (0.0, 0.0, 0.0, 1.0),
+                "sphere_2": (0.0, 0.0, 0.0, 1.0),
+                "box_2": _x_axis_quaternion(-_BOX_TILT_RAD),
+                "capsule_2": (0.0, 0.0, 0.0, 1.0),
+                "cylinder_2": (0.0, 0.0, 0.0, 1.0),
+                "sphere_3": (0.0, 0.0, 0.0, 1.0),
+                "box_3": _y_axis_quaternion(_BOX_TILT_RAD),
+            },
+            active_primitive_names=_PRIMITIVE_NAMES,
+            initial_contact_pairs=(),
+        )
+    if experiment == 4:
         rotations = {name: (0.0, 0.0, 0.0, 1.0) for name in _PRIMITIVE_NAMES}
         rotations["cylinder_2"] = _y_axis_quaternion(math.pi / 2.0)
         columns = (
@@ -261,7 +278,7 @@ def make_drop_layout(experiment: int, drop_height_m: float) -> DropLayout:
         assert support_top_z_m is not None
         positions["cylinder_2"] = (0.0, 0.0, support_top_z_m + _BOTTLE_DIAMETER_M / 2.0)
         return DropLayout(
-            name="primitives_stacked_pile",
+            name="ten_primitives_contact_pile",
             description="Ten primitives dropped as three contact stacks joined by a horizontal cylinder.",
             positions_xyz_m=positions,
             rotations_xyzw=rotations,
@@ -278,7 +295,7 @@ def make_drop_layout(experiment: int, drop_height_m: float) -> DropLayout:
                 ("sphere_3", "cylinder_2"),
             ),
         )
-    raise ValueError(f"experiment must be 1, 2, or 3, got {experiment}")
+    raise ValueError(f"experiment must be 1, 2, 3, or 4, got {experiment}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -286,9 +303,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--experiment",
-        choices=("1", "2", "3", "all"),
+        choices=("1", "2", "3", "4", "all"),
         default="all",
-        help="Drop layout: 1=four separate, 2=four in contact, 3=ten-object pile, all=run every layout.",
+        help="Drop layout: 1=two separate, 2=two in contact, 3=ten separate, 4=ten in contact, all=every layout.",
     )
     parser.add_argument("--num_envs", type=int, default=1, help="Number of parallel environments.")
     parser.add_argument("--runs", type=int, default=3, help="Number of reset-and-drop trials per experiment.")
@@ -762,7 +779,7 @@ def run_benchmark(env: ManagerBasedEnv, args: argparse.Namespace) -> dict[str, A
 
     zero_actions = torch.zeros_like(env.action_manager.action)
     trials = []
-    experiments = (1, 2, 3) if args.experiment == "all" else (int(args.experiment),)
+    experiments = (1, 2, 3, 4) if args.experiment == "all" else (int(args.experiment),)
     with torch.inference_mode():
         for experiment in experiments:
             layout = make_drop_layout(experiment, args.drop_height_m)
@@ -842,7 +859,7 @@ def run_benchmark(env: ManagerBasedEnv, args: argparse.Namespace) -> dict[str, A
         "simulated_duration_per_run_s": args.steps * env.step_dt,
         "layouts": [
             {"experiment": experiment, **asdict(make_drop_layout(experiment, args.drop_height_m))}
-            for experiment in (1, 2, 3)
+            for experiment in (1, 2, 3, 4)
             if args.experiment == "all" or args.experiment == str(experiment)
         ],
         "trials": trials,

@@ -286,7 +286,7 @@ def _valid_process_report(path: Path, args: argparse.Namespace, device: str, num
         and int(report.get("runs", 0)) == args.runs
         and int(report.get("steps_per_run", 0)) == args.steps
         and int(report.get("seed", -1)) == args.seed
-        and len(report.get("trials", ())) == 3 * args.runs
+        and len(report.get("trials", ())) == 4 * args.runs
         and (device == "cpu" or device.startswith("cuda"))
     )
 
