@@ -1,3 +1,8 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
 # Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
@@ -30,7 +35,7 @@ import traceback
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 ENV_ID = "Isaac-Drop-Settlement-Repro-v0"
 STARTUP_COMPLETE_MARKER = "[drop-settlement] AppLauncher initialization complete"
@@ -64,12 +69,31 @@ DROP_OBJECT_NAMES = (
     "tomato_soup_can",
     "wood_block",
 )
+ARENA_OBJECT_MASSES_KG = {
+    "ketchup_bottle": 0.05,
+    "alphabet_soup_can": 0.05,
+    "spoon": 0.005,
+    "sugar_box": 0.1,
+    "banana": 0.012,
+    "mustard_bottle": 0.03,
+    "mug": 0.03,
+    "tomato_soup_can": 0.045,
+    "wood_block": 0.25,
+}
+ARENA_OBJECT_DIAGONAL_INERTIAS_KG_M2 = {
+    "banana": (4.0e-5, 4.0e-5, 4.0e-5),
+    "spoon": (1.0e-5, 1.0e-5, 1.0e-5),
+}
+ORANGE_DENSITY_KG_PER_M3 = 100.0
 TABLETOP_CENTER_XY_M = (0.5485909044742584, 0.02206302247941494)
 TABLETOP_XY_BOUNDS_M = (
     (0.19859091043472288, 0.8985908985137939),
     (-0.47793697752058506, 0.5220630224794149),
 )
 TABLETOP_Z_M = 0.0
+MAPLE_COLOR_RGB = (0.73, 0.52, 0.30)
+BIN_WALL_THICKNESS_M = 0.02
+BIN_WALL_HEIGHT_M = 0.10
 DEFAULT_DROP_HEIGHT_ABOVE_TABLE_M = 0.20
 DROP_OBJECT_ROTATIONS = {
     "orange_01": (0.0, 0.0, 0.0, 1.0),
@@ -105,10 +129,10 @@ DROP_LAYOUTS = (
     },
     {
         "name": "env_2_2_objects_close",
-        "description": "Two active objects dropped in contact to create a small clutter case.",
+        "description": "Two active objects dropped with a 1 mm contact margin.",
         "positions": {
-            "orange_01": drop_position_over_tabletop(-0.024, 0.0),
-            "ketchup_bottle": drop_position_over_tabletop(0.024, 0.0),
+            "orange_01": drop_position_over_tabletop(-0.027288, 0.0),
+            "ketchup_bottle": drop_position_over_tabletop(0.027288, 0.0),
         },
         "initial_contact_pairs": (("orange_01", "ketchup_bottle"),),
     },
@@ -130,18 +154,18 @@ DROP_LAYOUTS = (
     },
     {
         "name": "env_4_10_objects_close",
-        "description": "Ten active objects dropped as compact clutter in five calibrated contact pairs.",
+        "description": "Ten active objects dropped as five 1 mm contact-margin pairs.",
         "positions": {
-            "orange_01": drop_position_over_tabletop(-0.025, -0.15),
-            "ketchup_bottle": drop_position_over_tabletop(0.025, -0.15),
-            "alphabet_soup_can": drop_position_over_tabletop(-0.1265, 0.0),
-            "mustard_bottle": drop_position_over_tabletop(-0.0735, 0.0),
-            "sugar_box": drop_position_over_tabletop(0.1295, 0.0),
-            "spoon": drop_position_over_tabletop(0.1905, 0.0),
-            "mug": drop_position_over_tabletop(-0.21, 0.18),
-            "wood_block": drop_position_over_tabletop(-0.11, 0.18),
-            "banana": drop_position_over_tabletop(0.14, 0.18),
-            "tomato_soup_can": drop_position_over_tabletop(0.16, 0.18),
+            "orange_01": drop_position_over_tabletop(-0.027288, -0.20),
+            "ketchup_bottle": drop_position_over_tabletop(0.027288, -0.20),
+            "alphabet_soup_can": drop_position_over_tabletop(-0.210424, 0.0),
+            "spoon": drop_position_over_tabletop(0.2208405, 0.0),
+            "sugar_box": drop_position_over_tabletop(0.1391595, 0.0),
+            "banana": drop_position_over_tabletop(0.0966615, 0.20),
+            "mustard_bottle": drop_position_over_tabletop(-0.149576, 0.0),
+            "mug": drop_position_over_tabletop(-0.223342, 0.20),
+            "tomato_soup_can": drop_position_over_tabletop(0.2233385, 0.20),
+            "wood_block": drop_position_over_tabletop(-0.096658, 0.20),
         },
         "initial_contact_pairs": (
             ("orange_01", "ketchup_bottle"),
@@ -153,13 +177,53 @@ DROP_LAYOUTS = (
     },
 )
 
-from isaaclab.app import AppLauncher  # noqa: E402
+from isaaclab.app import AppLauncher, launch_simulation  # noqa: E402
+
+if TYPE_CHECKING:
+    from isaaclab.physics import PhysicsCfg
+
+
+def _spawn_arena_object(
+    prim_path: str,
+    cfg: Any,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+):
+    """Spawn an Arena USD and apply its benchmark mass at the rigid-body root."""
+    from pxr import Gf, UsdPhysics
+
+    from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd
+
+    prim = spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
+    mass_api = UsdPhysics.MassAPI(prim)
+    if not mass_api:
+        mass_api = UsdPhysics.MassAPI.Apply(prim)
+    object_name = prim.GetName()
+    if object_name == "orange_01":
+        mass_api.CreateDensityAttr(ORANGE_DENSITY_KG_PER_M3)
+    else:
+        mass_api.CreateMassAttr(ARENA_OBJECT_MASSES_KG[object_name])
+    if object_name in ARENA_OBJECT_DIAGONAL_INERTIAS_KG_M2:
+        mass_api.CreateDiagonalInertiaAttr(Gf.Vec3f(*ARENA_OBJECT_DIAGONAL_INERTIAS_KG_M2[object_name]))
+    return prim
 
 
 def parse_args() -> argparse.Namespace:
     """Parse measurement and AppLauncher arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env_id", default=ENV_ID, help="Environment label stored in reports.")
+    parser.add_argument(
+        "--physics",
+        choices=("isaacsim_physx", "newton_mjwarp"),
+        default="isaacsim_physx",
+        help="Physics backend used to drop the actual Arena USD assets.",
+    )
+    parser.add_argument(
+        "--object_library_root",
+        default=None,
+        help="Optional local path or URL for the Arena srl_robolab_assets directory.",
+    )
     parser.add_argument("--num_envs", type=int, default=4, help="Parallel environments per run.")
     parser.add_argument(
         "--parallel_envs",
@@ -247,22 +311,25 @@ def parse_args() -> argparse.Namespace:
     assert args.drop_height_cm > 0.0, "drop_height_cm must be greater than zero"
     assert len(args.suite_devices) > 0, "suite_devices must contain at least one device"
     assert len(set(args.suite_devices)) == len(args.suite_devices), "suite_devices must not contain duplicates"
-    assert len(set(args.suite_experiments)) == len(
-        args.suite_experiments
-    ), "suite_experiments must not contain duplicates"
-    assert all(
-        device == "cpu" or device == "cuda" or device.startswith("cuda:") for device in args.suite_devices
-    ), "suite_devices entries must be cpu, cuda, or cuda:N"
+    assert len(set(args.suite_experiments)) == len(args.suite_experiments), (
+        "suite_experiments must not contain duplicates"
+    )
+    assert all(device == "cpu" or device == "cuda" or device.startswith("cuda:") for device in args.suite_devices), (
+        "suite_devices entries must be cpu, cuda, or cuda:N"
+    )
     if args.run_all_experiments:
         assert args.experiment_layout is None, "--run_all_experiments cannot be combined with --experiment_layout"
         assert not args.keep_gui_open, "--keep_gui_open cannot be used with --run_all_experiments"
+    visualizers = set(args.visualizer or ())
+    if args.physics == "newton_mjwarp" and "kit" in visualizers:
+        parser.error("--physics newton_mjwarp cannot use --viz kit; use --viz newton_gl or --viz none")
     if args.keep_gui_open:
         assert args.visualizer is not None and "kit" in args.visualizer, "--keep_gui_open requires --viz kit"
     if args.screenshot_dir is not None:
-        assert args.visualizer is not None and "kit" in args.visualizer, "--screenshot_dir requires --viz kit"
-    assert not (
-        args.no_screenshots and args.screenshot_dir is not None
-    ), "--no_screenshots cannot be combined with --screenshot_dir"
+        assert visualizers.intersection({"kit", "newton_gl"}), "--screenshot_dir requires --viz kit or --viz newton_gl"
+    assert not (args.no_screenshots and args.screenshot_dir is not None), (
+        "--no_screenshots cannot be combined with --screenshot_dir"
+    )
     if args.output is not None:
         args.output = args.output.expanduser().resolve()
     args.output_dir = args.output_dir.expanduser().resolve()
@@ -369,8 +436,8 @@ def resolve_screenshot_dir(args: argparse.Namespace, output_path: Path) -> Path 
     """Return screenshot directory for this run, if viewport captures are enabled."""
     if args.no_screenshots:
         return None
-    kit_visualizer_enabled = args.visualizer is not None and "kit" in args.visualizer
-    if not kit_visualizer_enabled:
+    visualizers = set(args.visualizer or ())
+    if not visualizers.intersection({"kit", "newton_gl"}):
         return None
     if args.screenshot_dir is not None:
         return args.screenshot_dir
@@ -483,29 +550,35 @@ def diff_reproducibility(runs: list[dict[str, dict]], layout_metadata: list[dict
                 object_quaternion = _state_quaternion(object_state, env_id)
                 object_velocity = _state_velocity(object_state, env_id)
                 quaternion_delta = _quaternion_delta_xyzw([baseline_quaternion], [object_quaternion])[0]
-                run_diffs.append({
-                    "run": run_idx,
-                    "baseline_run": 0,
-                    "position_delta_xyz": _subtract_nested(baseline_position, object_position),
-                    "quaternion_delta_xyzw": quaternion_delta,
-                    "quaternion_angle_delta_rad": _quaternion_angle_difference(baseline_quaternion, object_quaternion),
-                    "velocity_delta_xyz_rpy": _subtract_nested(baseline_velocity, object_velocity),
-                    "max_position_abs_delta": _max_abs_difference(baseline_position, object_position),
-                    "max_position_l2_delta": _vector_l2_difference(baseline_position, object_position),
-                    "max_quaternion_abs_delta": _max_abs_difference([0.0, 0.0, 0.0, 0.0], quaternion_delta),
-                    "max_quaternion_angle_delta_rad": _quaternion_angle_difference(
-                        baseline_quaternion, object_quaternion
-                    ),
-                    "max_velocity_abs_delta": _max_abs_difference(baseline_velocity, object_velocity),
-                })
+                run_diffs.append(
+                    {
+                        "run": run_idx,
+                        "baseline_run": 0,
+                        "position_delta_xyz": _subtract_nested(baseline_position, object_position),
+                        "quaternion_delta_xyzw": quaternion_delta,
+                        "quaternion_angle_delta_rad": _quaternion_angle_difference(
+                            baseline_quaternion, object_quaternion
+                        ),
+                        "velocity_delta_xyz_rpy": _subtract_nested(baseline_velocity, object_velocity),
+                        "max_position_abs_delta": _max_abs_difference(baseline_position, object_position),
+                        "max_position_l2_delta": _vector_l2_difference(baseline_position, object_position),
+                        "max_quaternion_abs_delta": _max_abs_difference([0.0, 0.0, 0.0, 0.0], quaternion_delta),
+                        "max_quaternion_angle_delta_rad": _quaternion_angle_difference(
+                            baseline_quaternion, object_quaternion
+                        ),
+                        "max_velocity_abs_delta": _max_abs_difference(baseline_velocity, object_velocity),
+                    }
+                )
             object_diffs[object_name] = run_diffs
-        diffs.append({
-            "env_id": env_id,
-            "env_label": f"env_{env_id + 1}",
-            "layout": layout["layout"],
-            "active_objects": layout["active_objects"],
-            "object_diffs": object_diffs,
-        })
+        diffs.append(
+            {
+                "env_id": env_id,
+                "env_label": f"env_{env_id + 1}",
+                "layout": layout["layout"],
+                "active_objects": layout["active_objects"],
+                "object_diffs": object_diffs,
+            }
+        )
     return diffs
 
 
@@ -565,13 +638,15 @@ def summarize_reproducibility(runs: list[dict[str, dict]], layout_metadata: list
                 "max_final_linear_speed": max_linear_speed,
                 "max_final_angular_speed": max_angular_speed,
             }
-        summary.append({
-            "env_id": env_id,
-            "env_label": f"env_{env_id + 1}",
-            "layout": layout["layout"],
-            "active_objects": layout["active_objects"],
-            "objects": objects,
-        })
+        summary.append(
+            {
+                "env_id": env_id,
+                "env_label": f"env_{env_id + 1}",
+                "layout": layout["layout"],
+                "active_objects": layout["active_objects"],
+                "objects": objects,
+            }
+        )
     return summary
 
 
@@ -730,9 +805,9 @@ def _compare_matched_final_states(reference_report: dict[str, Any], candidate_re
     reference_runs = reference_report["run_states"]
     candidate_runs = candidate_report["run_states"]
     assert len(reference_runs) == len(candidate_runs), "device reports must contain the same number of runs"
-    assert (
-        reference_report["layout_metadata"] == candidate_report["layout_metadata"]
-    ), "device reports must use identical layouts"
+    assert reference_report["layout_metadata"] == candidate_report["layout_metadata"], (
+        "device reports must use identical layouts"
+    )
 
     environments = []
     for layout in reference_report["layout_metadata"]:
@@ -772,12 +847,14 @@ def _compare_matched_final_states(reference_report: dict[str, Any], candidate_re
                     ),
                 )
             object_comparisons[object_name] = metrics
-        environments.append({
-            "env_id": env_id,
-            "env_label": f"env_{env_id + 1}",
-            "layout": layout["layout"],
-            "objects": object_comparisons,
-        })
+        environments.append(
+            {
+                "env_id": env_id,
+                "env_label": f"env_{env_id + 1}",
+                "layout": layout["layout"],
+                "objects": object_comparisons,
+            }
+        )
 
     overall = {
         metric: max(
@@ -799,6 +876,8 @@ def _merge_fresh_process_reports(process_reports: list[dict[str, Any]]) -> dict[
     reference_report = process_reports[0]
     invariant_fields = (
         "env_id",
+        "physics_backend",
+        "deterministic_mode",
         "seed",
         "experiment_layout",
         "num_envs",
@@ -826,29 +905,33 @@ def _merge_fresh_process_reports(process_reports: list[dict[str, Any]]) -> dict[
         run_start = len(run_states)
         run_states.extend(report["run_states"])
         run_stop = len(run_states)
-        process_run_ranges.append({
-            "fresh_process": process_index,
-            "aggregate_run_start": run_start,
-            "aggregate_run_stop_exclusive": run_stop,
-        })
+        process_run_ranges.append(
+            {
+                "fresh_process": process_index,
+                "aggregate_run_start": run_start,
+                "aggregate_run_stop_exclusive": run_stop,
+            }
+        )
         screenshots.extend({"fresh_process": process_index, **record} for record in report["screenshots"])
 
     aggregate_report = dict(reference_report)
-    aggregate_report.update({
-        "runs": len(run_states),
-        "runs_per_process": runs_per_process,
-        "num_fresh_processes": len(process_reports),
-        "run_trigger": "fresh process, then env.reset(seed=seed) for each in-process run",
-        "same_simapp_instance": len(process_reports) == 1,
-        "same_env_instance": len(process_reports) == 1,
-        "same_simapp_instance_within_process": True,
-        "same_env_instance_within_process": True,
-        "fresh_process_run_ranges": process_run_ranges,
-        "summary": summarize_reproducibility(run_states, reference_report["layout_metadata"]),
-        "per_object_diffs": diff_reproducibility(run_states, reference_report["layout_metadata"]),
-        "screenshots": screenshots,
-        "run_states": run_states,
-    })
+    aggregate_report.update(
+        {
+            "runs": len(run_states),
+            "runs_per_process": runs_per_process,
+            "num_fresh_processes": len(process_reports),
+            "run_trigger": "fresh process, then env.reset(seed=seed) for each in-process run",
+            "same_simapp_instance": len(process_reports) == 1,
+            "same_env_instance": len(process_reports) == 1,
+            "same_simapp_instance_within_process": True,
+            "same_env_instance_within_process": True,
+            "fresh_process_run_ranges": process_run_ranges,
+            "summary": summarize_reproducibility(run_states, reference_report["layout_metadata"]),
+            "per_object_diffs": diff_reproducibility(run_states, reference_report["layout_metadata"]),
+            "screenshots": screenshots,
+            "run_states": run_states,
+        }
+    )
     return aggregate_report
 
 
@@ -898,6 +981,8 @@ def _suite_child_command(
         str(Path(__file__).resolve()),
         "--env_id",
         args.env_id,
+        "--physics",
+        args.physics,
         "--experiment_layout",
         str(experiment_layout),
         "--num_envs",
@@ -915,6 +1000,8 @@ def _suite_child_command(
         "--output",
         str(output_path),
     ]
+    if args.object_library_root is not None:
+        command.extend(["--object_library_root", args.object_library_root])
     command.extend(_child_visualizer_args(args))
     if getattr(args, "deterministic", False):
         command.append("--deterministic")
@@ -991,12 +1078,14 @@ def run_experiment_suite(args: argparse.Namespace, output_path: Path) -> None:
                     assert report_path.is_file(), f"Experiment child did not write report: {report_path}"
                     process_report = json.loads(report_path.read_text(encoding="utf-8"))
                     process_reports.append(process_report)
-                    process_records.append({
-                        "fresh_process": process_index,
-                        "runs": process_report["runs"],
-                        "report": str(report_path),
-                        "log": str(log_path),
-                    })
+                    process_records.append(
+                        {
+                            "fresh_process": process_index,
+                            "runs": process_report["runs"],
+                            "report": str(report_path),
+                            "log": str(log_path),
+                        }
+                    )
                     print(
                         f"[drop-settlement-suite] experiment {experiment_layout}/4 "
                         f"{device} {mode} fresh process {process_index + 1}/{args.num_fresh_processes}: "
@@ -1056,14 +1145,18 @@ def run_experiment_suite(args: argparse.Namespace, output_path: Path) -> None:
                 },
             }
 
-        experiments.append({
-            "experiment": experiment_layout,
-            "layout": device_mode_reports[reference_key]["single"]["layout_metadata"][0]["layout"],
-            "devices": device_records,
-            "device_comparisons": device_comparisons,
-        })
+        experiments.append(
+            {
+                "experiment": experiment_layout,
+                "layout": device_mode_reports[reference_key]["single"]["layout_metadata"][0]["layout"],
+                "devices": device_records,
+                "device_comparisons": device_comparisons,
+            }
+        )
 
     suite_report = {
+        "physics_backend": args.physics,
+        "deterministic_mode": device_mode_reports[reference_key]["single"]["deterministic_mode"],
         "seed": args.seed,
         "fresh_processes_per_case": args.num_fresh_processes,
         "runs_per_process": args.runs,
@@ -1153,19 +1246,21 @@ def get_drop_layout_metadata(
             object_name: _with_drop_height(position, drop_height_above_table_m)
             for object_name, position in layout["positions"].items()
         }
-        metadata.append({
-            "env_id": env_id,
-            "layout": layout["name"],
-            "description": layout["description"],
-            "active_objects": list(layout["positions"]),
-            "initial_contact_pairs": [list(pair) for pair in layout.get("initial_contact_pairs", ())],
-            "initial_positions_xyz": initial_positions,
-            "drop_height_above_table_m": drop_height_above_table_m,
-            "drop_height_above_table_cm": drop_height_above_table_m * 100.0,
-            "tabletop_center_xy_m": TABLETOP_CENTER_XY_M,
-            "tabletop_xy_bounds_m": TABLETOP_XY_BOUNDS_M,
-            "tabletop_z_m": TABLETOP_Z_M,
-        })
+        metadata.append(
+            {
+                "env_id": env_id,
+                "layout": layout["name"],
+                "description": layout["description"],
+                "active_objects": list(layout["positions"]),
+                "initial_contact_pairs": [list(pair) for pair in layout.get("initial_contact_pairs", ())],
+                "initial_positions_xyz": initial_positions,
+                "drop_height_above_table_m": drop_height_above_table_m,
+                "drop_height_above_table_cm": drop_height_above_table_m * 100.0,
+                "tabletop_center_xy_m": TABLETOP_CENTER_XY_M,
+                "tabletop_xy_bounds_m": TABLETOP_XY_BOUNDS_M,
+                "tabletop_z_m": TABLETOP_Z_M,
+            }
+        )
     return metadata
 
 
@@ -1202,15 +1297,13 @@ def reset_rigid_body_root_state_by_layout(
     root_pose = torch.tensor(poses, device=env.device, dtype=torch.float32)
     root_pose[:, :3] += env.scene.env_origins[env_ids]
     root_velocity = torch.tensor(velocities, device=env.device, dtype=torch.float32)
-    asset.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-    asset.write_root_velocity_to_sim(root_velocity, env_ids=env_ids)
+    asset.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+    asset.write_root_velocity_to_sim_index(root_velocity=root_velocity, env_ids=env_ids)
 
 
 def root_pose_in_env_frame(env, asset_cfg):
     """Return root pose as xyz plus xyzw in each environment frame."""
-    import warp as wp
-
-    root_pose = wp.to_torch(env.scene[asset_cfg.name].data.root_pose_w).clone()
+    root_pose = env.scene[asset_cfg.name].data.root_pose_w.torch.clone()
     root_pose[:, :3] -= env.scene.env_origins
     return root_pose
 
@@ -1219,13 +1312,11 @@ def root_velocity(env, asset_cfg):
     """Return world-frame linear and angular root velocity."""
     import torch
 
-    import warp as wp
-
     asset = env.scene[asset_cfg.name]
     return torch.cat(
         [
-            wp.to_torch(asset.data.root_lin_vel_w).clone(),
-            wp.to_torch(asset.data.root_ang_vel_w).clone(),
+            asset.data.root_lin_vel_w.torch.clone(),
+            asset.data.root_ang_vel_w.torch.clone(),
         ],
         dim=-1,
     )
@@ -1235,17 +1326,15 @@ def capture_drop_state(env, object_names: tuple[str, ...] = DROP_OBJECT_NAMES) -
     """Capture env-local pose and velocity readouts for dropped objects."""
     import torch
 
-    import warp as wp
-
     state = {}
     for object_name in object_names:
         asset = env.scene[object_name]
-        pose = wp.to_torch(asset.data.root_pose_w).clone()
+        pose = asset.data.root_pose_w.torch.clone()
         pose[:, :3] -= env.scene.env_origins
         velocity = torch.cat(
             [
-                wp.to_torch(asset.data.root_lin_vel_w).clone(),
-                wp.to_torch(asset.data.root_ang_vel_w).clone(),
+                asset.data.root_lin_vel_w.torch.clone(),
+                asset.data.root_ang_vel_w.torch.clone(),
             ],
             dim=-1,
         )
@@ -1258,8 +1347,8 @@ def capture_drop_state(env, object_names: tuple[str, ...] = DROP_OBJECT_NAMES) -
     return state
 
 
-def build_env_cfg():
-    """Build the standalone ManagerBasedRLEnv configuration."""
+def build_env_cfg(args: argparse.Namespace, physics_cfg: PhysicsCfg):
+    """Build the standalone ManagerBasedRLEnv configuration for the selected backend."""
     import isaaclab.envs.mdp as mdp
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -1270,13 +1359,17 @@ def build_env_cfg():
     from isaaclab.managers import SceneEntityCfg
     from isaaclab.managers import TerminationTermCfg as DoneTerm
     from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sim.schemas import MeshCollisionBaseCfg
     from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
     from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
     from isaaclab.utils.configclass import configclass
-    from isaaclab_physx.physics import PhysxCfg
 
     arena_nucleus_dir = ISAACLAB_NUCLEUS_DIR.replace("omniverse-content-production", "omniverse-content-staging")
-    object_library_root = f"{arena_nucleus_dir}/Arena/assets/object_library/srl_robolab_assets"
+    object_library_root = (
+        args.object_library_root
+        if args.object_library_root is not None
+        else f"{arena_nucleus_dir}/Arena/assets/object_library/srl_robolab_assets"
+    )
     object_usd_paths = {
         "orange_01": f"{object_library_root}/objects/fruits_veggies/orange_01.usd",
         "ketchup_bottle": f"{object_library_root}/objects/hope/ketchup_bottle.usd",
@@ -1289,29 +1382,120 @@ def build_env_cfg():
         "tomato_soup_can": f"{object_library_root}/objects/ycb/tomato_soup_can.usd",
         "wood_block": f"{object_library_root}/objects/ycb/wood_block.usd",
     }
+    use_newton = physics_cfg.__class__.__name__ == "NewtonCfg"
+
+    def arena_object_spawn_cfg(object_name: str, scale: tuple[float, float, float] | None = None) -> UsdFileCfg:
+        spawn_cfg = UsdFileCfg(usd_path=object_usd_paths[object_name], scale=scale)
+        spawn_cfg.func = _spawn_arena_object
+        if use_newton:
+            from isaaclab_newton.sim.schemas import NewtonMeshCollisionPropertiesCfg
+
+            if object_name in ("banana", "spoon"):
+                mesh_collision_property = MeshCollisionBaseCfg(mesh_approximation_name="boundingCube")
+            else:
+                mesh_collision_property = NewtonMeshCollisionPropertiesCfg(
+                    mesh_approximation_name="convexHull",
+                    max_hull_vertices=64,
+                )
+            spawn_cfg.collision_props = sim_utils.CollisionPropertiesCfg(
+                mesh_collision_property=mesh_collision_property
+            )
+        return spawn_cfg
+
+    def newton_bin_wall_cfg(name: str, size: tuple[float, float, float], pos: tuple[float, float, float]):
+        if not use_newton:
+            return None
+        return AssetBaseCfg(
+            prim_path=f"{{ENV_REGEX_NS}}/{name}",
+            spawn=sim_utils.CuboidCfg(
+                size=size,
+                collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=True),
+            ),
+            init_state=AssetBaseCfg.InitialStateCfg(pos=pos),
+        )
+
+    if use_newton:
+        maple_table_cfg = AssetBaseCfg(
+            prim_path="{ENV_REGEX_NS}/MapleTabletop",
+            spawn=sim_utils.CuboidCfg(
+                size=(
+                    TABLETOP_XY_BOUNDS_M[0][1] - TABLETOP_XY_BOUNDS_M[0][0],
+                    TABLETOP_XY_BOUNDS_M[1][1] - TABLETOP_XY_BOUNDS_M[1][0],
+                    BIN_WALL_THICKNESS_M,
+                ),
+                collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=True),
+            ),
+            init_state=AssetBaseCfg.InitialStateCfg(
+                pos=(TABLETOP_CENTER_XY_M[0], TABLETOP_CENTER_XY_M[1], -BIN_WALL_THICKNESS_M / 2.0)
+            ),
+        )
+        table_cfg = None
+    else:
+        maple_table_cfg = AssetBaseCfg(
+            prim_path="{ENV_REGEX_NS}/maple_table_robolab",
+            spawn=UsdFileCfg(usd_path=f"{object_library_root}/scenes/maple_table.usda"),
+        )
+        table_cfg = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/maple_table_robolab/table",
+            init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0, 1.0)),
+        )
+
+    tabletop_size_x_m = TABLETOP_XY_BOUNDS_M[0][1] - TABLETOP_XY_BOUNDS_M[0][0]
+    tabletop_size_y_m = TABLETOP_XY_BOUNDS_M[1][1] - TABLETOP_XY_BOUNDS_M[1][0]
+    center_x_m, center_y_m = TABLETOP_CENTER_XY_M
 
     @configclass
     class DropSettlementSceneCfg(InteractiveSceneCfg):
         """Maple table and rigid objects loaded directly from their USD URLs."""
 
-        maple_table_robolab = AssetBaseCfg(
-            prim_path="{ENV_REGEX_NS}/maple_table_robolab",
-            spawn=UsdFileCfg(usd_path=f"{object_library_root}/scenes/maple_table.usda"),
+        maple_table_robolab = maple_table_cfg
+        table = table_cfg
+        bin_wall_x_positive = newton_bin_wall_cfg(
+            "BinWallXPositive",
+            (BIN_WALL_THICKNESS_M, tabletop_size_y_m, BIN_WALL_HEIGHT_M),
+            (
+                TABLETOP_XY_BOUNDS_M[0][1] + BIN_WALL_THICKNESS_M / 2.0,
+                center_y_m,
+                BIN_WALL_HEIGHT_M / 2.0,
+            ),
         )
-        table = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/maple_table_robolab/table",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0, 1.0)),
+        bin_wall_x_negative = newton_bin_wall_cfg(
+            "BinWallXNegative",
+            (BIN_WALL_THICKNESS_M, tabletop_size_y_m, BIN_WALL_HEIGHT_M),
+            (
+                TABLETOP_XY_BOUNDS_M[0][0] - BIN_WALL_THICKNESS_M / 2.0,
+                center_y_m,
+                BIN_WALL_HEIGHT_M / 2.0,
+            ),
+        )
+        bin_wall_y_positive = newton_bin_wall_cfg(
+            "BinWallYPositive",
+            (tabletop_size_x_m + 2.0 * BIN_WALL_THICKNESS_M, BIN_WALL_THICKNESS_M, BIN_WALL_HEIGHT_M),
+            (
+                center_x_m,
+                TABLETOP_XY_BOUNDS_M[1][1] + BIN_WALL_THICKNESS_M / 2.0,
+                BIN_WALL_HEIGHT_M / 2.0,
+            ),
+        )
+        bin_wall_y_negative = newton_bin_wall_cfg(
+            "BinWallYNegative",
+            (tabletop_size_x_m + 2.0 * BIN_WALL_THICKNESS_M, BIN_WALL_THICKNESS_M, BIN_WALL_HEIGHT_M),
+            (
+                center_x_m,
+                TABLETOP_XY_BOUNDS_M[1][0] - BIN_WALL_THICKNESS_M / 2.0,
+                BIN_WALL_HEIGHT_M / 2.0,
+            ),
         )
         orange_01 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/orange_01",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["orange_01"]),
+            spawn=arena_object_spawn_cfg("orange_01"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["orange_01"], rot=DROP_OBJECT_ROTATIONS["orange_01"]
             ),
         )
         ketchup_bottle = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/ketchup_bottle",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["ketchup_bottle"], scale=(0.8, 0.8, 1.2)),
+            spawn=arena_object_spawn_cfg("ketchup_bottle", scale=(0.8, 0.8, 1.2)),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["ketchup_bottle"],
                 rot=DROP_OBJECT_ROTATIONS["ketchup_bottle"],
@@ -1319,7 +1503,7 @@ def build_env_cfg():
         )
         alphabet_soup_can = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/alphabet_soup_can",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["alphabet_soup_can"]),
+            spawn=arena_object_spawn_cfg("alphabet_soup_can"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["alphabet_soup_can"],
                 rot=DROP_OBJECT_ROTATIONS["alphabet_soup_can"],
@@ -1327,28 +1511,28 @@ def build_env_cfg():
         )
         spoon = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/spoon",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["spoon"]),
+            spawn=arena_object_spawn_cfg("spoon"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["spoon"], rot=DROP_OBJECT_ROTATIONS["spoon"]
             ),
         )
         sugar_box = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/sugar_box",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["sugar_box"]),
+            spawn=arena_object_spawn_cfg("sugar_box"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["sugar_box"], rot=DROP_OBJECT_ROTATIONS["sugar_box"]
             ),
         )
         banana = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/banana",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["banana"]),
+            spawn=arena_object_spawn_cfg("banana"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["banana"], rot=DROP_OBJECT_ROTATIONS["banana"]
             ),
         )
         mustard_bottle = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/mustard_bottle",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["mustard_bottle"]),
+            spawn=arena_object_spawn_cfg("mustard_bottle"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["mustard_bottle"],
                 rot=DROP_OBJECT_ROTATIONS["mustard_bottle"],
@@ -1356,14 +1540,14 @@ def build_env_cfg():
         )
         mug = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/mug",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["mug"]),
+            spawn=arena_object_spawn_cfg("mug"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["mug"], rot=DROP_OBJECT_ROTATIONS["mug"]
             ),
         )
         tomato_soup_can = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/tomato_soup_can",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["tomato_soup_can"]),
+            spawn=arena_object_spawn_cfg("tomato_soup_can"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["tomato_soup_can"],
                 rot=DROP_OBJECT_ROTATIONS["tomato_soup_can"],
@@ -1371,7 +1555,7 @@ def build_env_cfg():
         )
         wood_block = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/wood_block",
-            spawn=UsdFileCfg(usd_path=object_usd_paths["wood_block"]),
+            spawn=arena_object_spawn_cfg("wood_block"),
             init_state=RigidObjectCfg.InitialStateCfg(
                 pos=DROP_LAYOUTS[2]["positions"]["wood_block"], rot=DROP_OBJECT_ROTATIONS["wood_block"]
             ),
@@ -1512,10 +1696,9 @@ def build_env_cfg():
             self.seed = 42
             self.decimation = 8
             self.episode_length_s = 3.0
-            self.viewer.eye = (4.5, -5.5, 2.3)
-            self.viewer.lookat = (1.5, 1.5, -0.25)
             self.sim.dt = 1 / 120
-            self.sim.physics = PhysxCfg(enable_enhanced_determinism=True)
+            self.sim.render_interval = self.decimation
+            self.sim.physics = physics_cfg
 
     cfg = DropSettlementEnvCfg()
     cfg.drop_settlement_object_library_root = object_library_root
@@ -1553,6 +1736,27 @@ def step_environment(env, actions, num_steps: int) -> None:
     """Advance the environment with passive zero actions."""
     for _ in range(num_steps):
         env.step(actions)
+
+
+def assert_drop_state_is_finite(env, object_names: tuple[str, ...], run_index: int, step: int) -> None:
+    """Raise if any active Arena object has a non-finite pose or velocity."""
+    import torch
+
+    non_finite_objects = []
+    for object_name in object_names:
+        asset = env.scene[object_name]
+        state_tensors = (
+            asset.data.root_pose_w.torch,
+            asset.data.root_lin_vel_w.torch,
+            asset.data.root_ang_vel_w.torch,
+        )
+        if not all(torch.isfinite(state_tensor).all().item() for state_tensor in state_tensors):
+            non_finite_objects.append(object_name)
+    if non_finite_objects:
+        raise RuntimeError(
+            f"Non-finite state for {', '.join(non_finite_objects)} in run {run_index} after step {step}. "
+            "Check the imported mass, inertia, collision geometry, and contact-capacity warnings."
+        )
 
 
 def sync_viewport_to_physics_state(env) -> None:
@@ -1597,10 +1801,52 @@ def capture_viewport_screenshot(
     pump_app_without_physics(app, count=pre_capture_updates)
     capture_viewport_to_file(get_active_viewport(), str(screenshot_path))
     wait_for_screenshot(app, screenshot_path)
-    assert (
-        screenshot_path.exists() and screenshot_path.stat().st_size > 0
-    ), f"Failed to capture screenshot: {screenshot_path}"
+    assert screenshot_path.exists() and screenshot_path.stat().st_size > 0, (
+        f"Failed to capture screenshot: {screenshot_path}"
+    )
     return screenshot_path
+
+
+def capture_newton_gl_screenshot(env, screenshot_path: Path) -> Path:
+    """Capture the current Newton GL framebuffer to a PNG file."""
+    from PIL import Image
+
+    visualizer = next(
+        (
+            candidate
+            for candidate in env.sim.visualizers
+            if getattr(candidate.cfg, "visualizer_type", None) == "newton_gl"
+        ),
+        None,
+    )
+    if visualizer is None:
+        raise RuntimeError("Cannot capture a screenshot because the Newton GL visualizer is not active.")
+
+    env.sim.render()
+    frame = None
+    for _ in range(3):
+        visualizer.step(0.0)
+        frame = visualizer.render_rgb_array()
+    assert frame is not None
+    screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(frame).save(screenshot_path)
+    assert screenshot_path.is_file() and screenshot_path.stat().st_size > 0, (
+        f"Newton GL did not write a screenshot to: {screenshot_path}"
+    )
+    return screenshot_path
+
+
+def capture_drop_screenshot(
+    env,
+    simulation_app: SimulationAppContext | None,
+    args: argparse.Namespace,
+    screenshot_path: Path,
+) -> Path:
+    """Capture a drop scene with the active Kit or Newton GL visualizer."""
+    if args.visualizer is not None and "kit" in args.visualizer:
+        assert simulation_app is not None
+        return capture_viewport_screenshot(simulation_app, screenshot_path)
+    return capture_newton_gl_screenshot(env, screenshot_path)
 
 
 def configure_layout_objects(cfg, experiment_layout: int | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -1626,12 +1872,12 @@ def configure_layout_objects(cfg, experiment_layout: int | None) -> tuple[tuple[
     return active_objects, inactive_objects
 
 
-def create_env(args: argparse.Namespace):
+def create_env(args: argparse.Namespace, physics_cfg: PhysicsCfg):
     """Create the standalone native Lab drop-settlement env."""
     from isaaclab.envs import ManagerBasedRLEnv
 
     device = getattr(args, "device", "cuda:0")
-    cfg = build_env_cfg()
+    cfg = build_env_cfg(args, physics_cfg)
     cfg.sim.device = device
     cfg.scene.num_envs = args.num_envs
     cfg.seed = args.seed
@@ -1640,13 +1886,31 @@ def create_env(args: argparse.Namespace):
     # Trials are delimited only by the explicit seeded reset in run_measurement().
     cfg.terminations.time_out = None
     enabled_objects, disabled_objects = configure_layout_objects(cfg, args.experiment_layout)
-    cfg.viewer.eye, cfg.viewer.lookat = front_view_camera(
+    if args.physics == "newton_mjwarp" and args.experiment_layout in (2, 4):
+        safe_layout = DROP_LAYOUTS[args.experiment_layout - 2]
+        cfg.experiment_layout_index = args.experiment_layout - 2
+        for object_name in enabled_objects:
+            object_cfg = getattr(cfg.scene, object_name)
+            object_cfg.init_state.pos = _with_drop_height(
+                safe_layout["positions"][object_name],
+                cfg.drop_height_above_table_m,
+            )
+            object_cfg.init_state.rot = DROP_OBJECT_ROTATIONS[object_name]
+    viewer_eye, viewer_lookat = front_view_camera(
         args.num_envs,
         cfg.scene.env_spacing,
         TABLETOP_CENTER_XY_M,
     )
-    cfg.viewer.origin_type = "world"
+    if args.physics == "newton_mjwarp":
+        from isaaclab.visualizers import VisualizerCfg
+
+        cfg.sim.default_visualizer_cfg = VisualizerCfg(eye=viewer_eye, lookat=viewer_lookat, focal_length=18.0)
+    else:
+        cfg.viewer.eye = viewer_eye
+        cfg.viewer.lookat = viewer_lookat
+        cfg.viewer.origin_type = "world"
     env = ManagerBasedRLEnv(cfg=cfg)
+    env.cfg.experiment_layout_index = None if args.experiment_layout is None else args.experiment_layout - 1
     env.drop_settlement_enabled_objects = enabled_objects
     env.drop_settlement_disabled_objects = disabled_objects
     reapply_viewer_cfg(env)
@@ -1656,7 +1920,7 @@ def create_env(args: argparse.Namespace):
 def run_measurement(
     env,
     args: argparse.Namespace,
-    simulation_app: SimulationAppContext,
+    simulation_app: SimulationAppContext | None,
     screenshot_dir: Path | None,
 ) -> dict[str, Any]:
     """Run repeated reset-triggered trials and return a JSON-ready report."""
@@ -1675,15 +1939,25 @@ def run_measurement(
         for run_idx in range(args.runs):
             # Every trial reuses this env and the surrounding SimulationApp; reset is the trial trigger.
             env.reset(seed=args.seed)
+            assert_drop_state_is_finite(env, env.drop_settlement_enabled_objects, run_idx, 0)
             screenshot_record = {"run": run_idx}
             if screenshot_dir is not None:
                 sync_viewport_to_physics_state(env)
-                init_path = capture_viewport_screenshot(simulation_app, screenshot_dir / f"run_{run_idx:03d}_init.png")
+                init_path = capture_drop_screenshot(
+                    env,
+                    simulation_app,
+                    args,
+                    screenshot_dir / f"run_{run_idx:03d}_init.png",
+                )
                 screenshot_record["init"] = str(init_path)
             step_environment(env, zero_actions, args.steps)
+            assert_drop_state_is_finite(env, env.drop_settlement_enabled_objects, run_idx, args.steps)
             if screenshot_dir is not None:
-                final_path = capture_viewport_screenshot(
-                    simulation_app, screenshot_dir / f"run_{run_idx:03d}_final.png"
+                final_path = capture_drop_screenshot(
+                    env,
+                    simulation_app,
+                    args,
+                    screenshot_dir / f"run_{run_idx:03d}_final.png",
                 )
                 screenshot_record["final"] = str(final_path)
             run_state = capture_drop_state(env, object_names=env.drop_settlement_enabled_objects)
@@ -1692,8 +1966,11 @@ def run_measurement(
                 screenshots.append(screenshot_record)
             print(f"[drop-settlement] completed run {run_idx + 1}/{args.runs}", flush=True)
 
+    viewer_cfg = env.cfg.sim.default_visualizer_cfg if args.physics == "newton_mjwarp" else env.cfg.viewer
     return {
         "env_id": args.env_id,
+        "physics_backend": args.physics,
+        "deterministic_mode": getattr(env.cfg.sim.physics, "deterministic_mode", None),
         "seed": args.seed,
         "experiment_layout": args.experiment_layout,
         "num_envs": args.num_envs,
@@ -1712,8 +1989,8 @@ def run_measurement(
         "deterministic_rendering": bool(getattr(args, "deterministic", False)),
         "viewer": {
             "view": "front_all_tables_and_floor",
-            "eye": list(env.cfg.viewer.eye),
-            "lookat": list(env.cfg.viewer.lookat),
+            "eye": list(viewer_cfg.eye),
+            "lookat": list(viewer_cfg.lookat),
         },
         "script_path": str(Path(__file__).resolve()),
         "object_library_root": env.cfg.drop_settlement_object_library_root,
@@ -1743,27 +2020,81 @@ def keep_gui_open(env, simulation_app: SimulationAppContext) -> None:
         print("\n[drop-settlement] Exiting.", flush=True)
 
 
+def _make_physics_cfg(args: argparse.Namespace) -> PhysicsCfg:
+    """Return the configured PhysX or Newton MJWarp backend."""
+    if args.physics == "isaacsim_physx":
+        from isaaclab_physx.physics import PhysxCfg
+
+        return PhysxCfg(enable_enhanced_determinism=True)
+
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+
+    return NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(
+            njmax=1000,
+            nconmax=1000,
+            ls_iterations=20,
+            cone="elliptic",
+            integrator="implicitfast",
+            use_mujoco_contacts=True,
+            disable_sensors=True,
+        ),
+        num_substeps=1,
+        debug_mode=False,
+        use_cuda_graph=False,
+        deterministic_mode="run_to_run",
+    )
+
+
+def _run_single_measurement(
+    args: argparse.Namespace,
+    physics_cfg: PhysicsCfg,
+    output_path: Path,
+    screenshot_dir: Path | None,
+    simulation_app: SimulationAppContext | None,
+) -> None:
+    """Create one environment and write its reproducibility report."""
+    env = create_env(args, physics_cfg)
+    try:
+        report = run_measurement(env, args, simulation_app, screenshot_dir)
+        print_diff_summary(report)
+        print_report_paths(write_report_files(report, output_path))
+        if screenshot_dir is not None:
+            print(f"[drop-settlement] wrote screenshots: {screenshot_dir}", flush=True)
+        if args.keep_gui_open:
+            assert simulation_app is not None
+            keep_gui_open(env, simulation_app)
+    finally:
+        env.close()
+
+
 def main() -> None:
     """Run the reproducibility measurement."""
     args = parse_args()
-    require_full_isaac_sim_runtime()
     output_path = args.output if args.output is not None else default_report_path(args)
     if args.run_all_experiments:
         run_experiment_suite(args, output_path)
         return
     screenshot_dir = resolve_screenshot_dir(args, output_path)
-    with SimulationAppContext(args) as simulation_app:
-        env = create_env(args)
-        try:
-            report = run_measurement(env, args, simulation_app, screenshot_dir)
-            print_diff_summary(report)
-            print_report_paths(write_report_files(report, output_path))
-            if screenshot_dir is not None:
-                print(f"[drop-settlement] wrote screenshots: {screenshot_dir}", flush=True)
-            if args.keep_gui_open:
-                keep_gui_open(env, simulation_app)
-        finally:
-            env.close()
+    requested_physics_cfg = _make_physics_cfg(args)
+    if args.physics == "isaacsim_physx":
+        require_full_isaac_sim_runtime()
+        with SimulationAppContext(args) as simulation_app:
+            _run_single_measurement(args, requested_physics_cfg, output_path, screenshot_dir, simulation_app)
+        return
+
+    with launch_simulation(cfg=requested_physics_cfg, launcher_args=args) as physics_cfg:
+        assert physics_cfg is not None
+        sys.__stderr__.write(f"{STARTUP_COMPLETE_MARKER} (Newton MJWarp)\n")
+        sys.__stderr__.flush()
+        _run_single_measurement(args, physics_cfg, output_path, screenshot_dir, None)
+
+    if os.environ.get("ISAACLAB_DROP_SETTLEMENT_FORCE_EXIT_ON_COMPLETE") == "1":
+        print("Force-exiting subprocess (ISAACLAB_DROP_SETTLEMENT_FORCE_EXIT_ON_COMPLETE=1)")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        _kill_child_processes()
+        os._exit(0)
 
 
 if __name__ == "__main__":
