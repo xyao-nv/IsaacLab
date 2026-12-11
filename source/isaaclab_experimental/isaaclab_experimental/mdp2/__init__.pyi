@@ -38,6 +38,7 @@ __all__ = [
     "Reward",
     "ScheduleEntry",
     "SceneData",
+    "SceneObject",
     "SceneSchema",
     "Segment",
     "Spec",
@@ -48,6 +49,7 @@ __all__ = [
     "TaskCfg",
     "TaskMode",
     "TaskNode",
+    "TaskPart",
     "TaskSelector",
     "TaskTree",
     "Term",
@@ -63,6 +65,7 @@ __all__ = [
     "actions",
     "actions_capturable",
     "apply_actions",
+    "as_task_cfg",
     "checkpoint",
     "choice",
     "commands",
@@ -79,6 +82,7 @@ __all__ = [
     "rename",
     "reset",
     "restore",
+    "scene_entities",
     "sequence",
     "split",
     "startup",
@@ -117,6 +121,7 @@ from .config import (
     SubsetSelector,
     TaskCfg,
     TaskMode,
+    TaskPart,
     TaskSelector,
     TermCfg,
     Termination,
@@ -124,6 +129,7 @@ from .config import (
     Tunable,
     UniformNoise,
     actions,
+    as_task_cfg,
     choice,
     commands,
     compose,
@@ -133,6 +139,7 @@ from .config import (
     progress_field,
     quantities,
     rename,
+    scene_entities,
     sequence,
     split,
     step_dt,
@@ -160,4 +167,5 @@ from .runtime import (
     tune,
 )
 from .scene import EntitySchema, FieldSchema, SceneData, SceneSchema
+from .scene_object import SceneObject
 from .terms import Executor, ExternalTerm, Implementation, OnMissing, State, Term

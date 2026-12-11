@@ -2024,6 +2024,66 @@ def test_compose_merges_tasks_in_order():
         mdp2.compose(scene_part, scene_part)
 
 
+class _Box(mdp2.SceneObject):
+    """A scene object for tests: its asset config is a plain value, and it resets with an event."""
+
+    def __init__(self, name: str, asset_cfg: object) -> None:
+        self.name = name
+        self.asset_cfg = asset_cfg
+
+    def get_asset_cfg(self) -> object:
+        return self.asset_cfg
+
+    def get_uses(self) -> mdp2.TaskCfg:
+        event = mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": self.entity.joint_vel})
+        return mdp2.TaskCfg(events={f"reset_{self.name}": event})
+
+
+class _Embodiment:
+    """A task part that is not a scene object, as an embodiment that brings its robot."""
+
+    def to_task_cfg(self) -> mdp2.TaskCfg:
+        observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+        return mdp2.TaskCfg(scene={"robot": "robot_cfg"}, observations={"policy": {"q": observation}})
+
+
+def test_compose_takes_scene_objects_and_parts():
+    """Scene objects and other task parts compose with task configs: their scene entities and uses merge in the order
+    of the parts, a scene entity defined twice conflicts, and the entities of subtasks are collected with the task's."""
+    table, mug = _Box("table", "table_cfg"), _Box("mug", "mug_cfg")
+    task_part = mdp2.TaskCfg(terminations={"time_out": mdp2.TimeLimit(episode_length_s=1.0)})
+    task = mdp2.compose(table, mug, _Embodiment(), task_part)
+    assert list(task.scene) == ["table", "mug", "robot"]
+    assert list(task.events) == ["reset_table", "reset_mug"]
+    assert task.events["reset_mug"].outputs["joint_vel"].entity == "mug"
+    assert mdp2.scene_entities(task) == {"table": "table_cfg", "mug": "mug_cfg", "robot": "robot_cfg"}
+
+    with pytest.raises(ValueError, match="Tasks 0 and 1 both define 'scene.mug'"):
+        mdp2.compose(mug, _Box("mug", "other_mug_cfg"))
+
+    nested = mdp2.compose(table, grasp=mdp2.compose(mug, task_part))
+    assert mdp2.scene_entities(nested) == {"table": "table_cfg", "mug": "mug_cfg"}
+    with pytest.raises(ValueError, match="scene entity 'mug' of 'b' differs"):
+        mdp2.scene_entities(mdp2.compose(a=mug, b=_Box("mug", "other_mug_cfg")))
+
+
+def test_rename_renames_scene_entities():
+    """Renaming a part renames the scene entities it brings, and a prim path that ends in the old name."""
+
+    @dataclasses.dataclass
+    class AssetCfg:
+        prim_path: str
+
+        def replace(self, **changes):
+            return dataclasses.replace(self, **changes)
+
+    arm = _Box("arm", AssetCfg("{ENV_REGEX_NS}/arm"))
+    left = mdp2.rename(arm, arm="left_arm")
+    assert left.scene == {"left_arm": AssetCfg("{ENV_REGEX_NS}/left_arm")}
+    assert left.events["reset_arm"].outputs["joint_vel"].entity == "left_arm"
+    assert arm.to_task_cfg().scene == {"arm": AssetCfg("{ENV_REGEX_NS}/arm")}
+
+
 @wp.func
 def joint_above_warp(world: int, joint_pos: wp.array2d(dtype=float), joint_ids: wp.array(dtype=wp.int32)) -> float:
     return wp.where(joint_pos[world, joint_ids[0]] > 0.5, 1.0, 0.0)
