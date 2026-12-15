@@ -38,6 +38,9 @@ __all__ = [
     "Reward",
     "ScheduleEntry",
     "SceneData",
+    "Background",
+    "Object",
+    "Robot",
     "SceneObject",
     "SceneSchema",
     "Segment",
@@ -167,5 +170,5 @@ from .runtime import (
     tune,
 )
 from .scene import EntitySchema, FieldSchema, SceneData, SceneSchema
-from .scene_object import SceneObject
+from .scene_object import Background, Object, Robot, SceneObject
 from .terms import Executor, ExternalTerm, Implementation, OnMissing, State, Term

@@ -56,3 +56,54 @@ class SceneObject(ABC):
                 f"get_uses() of '{self.name}' returns scene entities; return them from get_scene_entities()."
             )
         return dataclasses.replace(uses, scene=self.get_scene_entities())
+
+
+class Object(SceneObject):
+    """A scene object from its asset config, such as ``mdp2.Object("mug", RigidObjectCfg(...))``.
+
+    Args:
+        name: Name of the object's scene entity, by which terms select it.
+        asset_cfg: Config of the object's scene entity, such as a ``RigidObjectCfg`` or an ``AssetBaseCfg``.
+        uses: Uses that come with the object, such as the reset event of its pose, as a partial task config without
+            scene entities. None for none.
+    """
+
+    def __init__(self, name: str, asset_cfg: Any, uses: TaskCfg | None = None) -> None:
+        self.name = name
+        self.asset_cfg = asset_cfg
+        self.uses = uses if uses is not None else TaskCfg()
+
+    def get_asset_cfg(self) -> Any:
+        return self.asset_cfg
+
+    def get_uses(self) -> TaskCfg:
+        return self.uses
+
+
+class Background(Object):
+    """The static part of a scene, such as a room or a table, from its asset config, and the ground plane under it.
+
+    Args:
+        name: Name of the background's scene entity.
+        asset_cfg: Config of the background's scene entity, usually an ``AssetBaseCfg``.
+        ground: Config of a ground plane that the background brings as the scene entity ``"ground"``. None for none.
+        uses: Uses that come with the background, as a partial task config without scene entities. None for none.
+    """
+
+    def __init__(self, name: str, asset_cfg: Any, ground: Any | None = None, uses: TaskCfg | None = None) -> None:
+        super().__init__(name, asset_cfg, uses)
+        self.ground = ground
+
+    def get_scene_entities(self) -> dict[str, Any]:
+        entities = super().get_scene_entities()
+        if self.ground is not None:
+            entities["ground"] = self.ground
+        return entities
+
+
+class Robot(Object):
+    """A robot from its articulation config, such as ``mdp2.Robot("robot", FRANKA_ROBOT_CFG)``.
+
+    Tasks select the robot by name, as ``mdp2.Entity("robot")``, so the name must be the one the task uses. ``uses``
+    are the uses that come with the robot, such as its actions and observations.
+    """

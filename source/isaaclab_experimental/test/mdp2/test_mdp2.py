@@ -2067,6 +2067,24 @@ def test_compose_takes_scene_objects_and_parts():
         mdp2.scene_entities(mdp2.compose(a=mug, b=_Box("mug", "other_mug_cfg")))
 
 
+def test_compose_takes_objects_background_and_robot():
+    """Lab's scene objects compose with a task from their asset configs: a background brings its ground plane, and the
+    uses that come with an object or a robot merge with the task's."""
+    reset_mug = mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": mdp2.Entity("mug").joint_vel})
+    mug = mdp2.Object("mug", "mug_cfg", uses=mdp2.TaskCfg(events={"reset_mug": reset_mug}))
+    table = mdp2.Background("table", "table_cfg", ground="ground_cfg")
+    observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+    arm = mdp2.Robot("robot", "robot_cfg", uses=mdp2.TaskCfg(observations={"policy": {"q": observation}}))
+    task = mdp2.TaskCfg(terminations={"time_out": mdp2.TimeLimit(episode_length_s=1.0)})
+
+    composed = mdp2.compose(mug, table, arm, task)
+    assert composed.scene == {"mug": "mug_cfg", "table": "table_cfg", "ground": "ground_cfg", "robot": "robot_cfg"}
+    assert list(composed.events) == ["reset_mug"]
+    assert list(composed.observations["policy"].terms) == ["q"]
+    assert list(composed.terminations) == ["time_out"]
+    assert mdp2.compose(mdp2.Background("table", "table_cfg"), task).scene == {"table": "table_cfg"}
+
+
 def test_rename_renames_scene_entities():
     """Renaming a part renames the scene entities it brings, and a prim path that ends in the old name."""
 
