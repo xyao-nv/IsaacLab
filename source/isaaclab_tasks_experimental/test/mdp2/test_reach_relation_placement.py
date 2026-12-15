@@ -15,7 +15,8 @@ import pytest
 import torch
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnv, MDP2RLEnvCfg
-from isaaclab_tasks_experimental.mdp2.reach.franka_env_cfg import FRANKA_ROBOT_CFG, FRANKA_TASK
+from isaaclab_tasks_experimental.mdp2.reach.config.franka.franka_reach_env_cfg import FRANKA_ROBOT_CFG
+from isaaclab_tasks_experimental.mdp2.reach.config.franka.franka_reach_env_cfg import TASK as FRANKA_TASK
 from isaaclab_tasks_experimental.mdp2.reach.reach_env_cfg import ReachPhysicsCfg
 
 import isaaclab.sim as sim_utils
