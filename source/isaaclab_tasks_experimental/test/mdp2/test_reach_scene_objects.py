@@ -5,8 +5,9 @@
 
 """Tests composing the MDP2 Franka Reach task with scene objects, as ``mdp2.compose(cube, table, robot, task)``.
 
-The objects, the robot, and the task are Isaac Lab's. The placement test also places the objects with a relation
-solver, from the ``isaaclab-arena-relations`` distribution, and skips without it.
+The objects, the robot, and the task are Isaac Lab's. The placement test also places the cube with relations that the
+``isaaclab-arena-relations`` distribution solves, as ``RelationPlacement.solve({cube: [On(table)], ...})``, and skips
+without it.
 """
 
 import importlib.util
@@ -120,24 +121,20 @@ def test_reach_composes_with_object_background_and_robot():
     importlib.util.find_spec("isaaclab_arena_relations") is None, reason="needs isaaclab-arena-relations"
 )
 def test_reach_composes_with_relation_placement():
-    """Lab's Franka Reach composes with a table and a cube that relation placement puts on it, in each world, and the
-    relation solver distribution brings no other part of Arena."""
+    """Lab's Franka Reach composes with Lab's cube, table, and robot, and a placement that relations solve: the cube
+    starts on the table at one of the solved layouts in each world, and the relation solver distribution brings no
+    other part of Arena."""
     from isaaclab_arena_relations.mdp2.placement import LAYOUT_EVENT_NAME, RelationPlacement
-    from isaaclab_arena_relations.placeable_scene_object import PlaceableSceneObject
     from isaaclab_arena_relations.relations import IsAnchor, On
-    from isaaclab_arena_relations.utils.pose import Pose
 
-    table = PlaceableSceneObject("table", _table_cfg())
-    table.set_initial_pose(Pose(position_xyz=(0.5, 0.0, TABLE_TOP_Z - TABLE_SIZE[2] / 2)), create_reset_event=False)
-    table.add_relation(IsAnchor())
-    cube = PlaceableSceneObject("cube", _cube_cfg())
-    cube.add_relation(On(table))
-    placement = RelationPlacement.solve([table, cube], num_envs=NUM_ENVS, seed=7, layout_pool_size=16)
-
-    ground = mdp2.Object("ground", _ground_cfg())
+    cube = mdp2.Object("cube", _cube_cfg())
+    table = mdp2.Background("table", _table_cfg(), ground=_ground_cfg())
     robot = mdp2.Robot("robot", FRANKA_ROBOT_CFG)
-    task_cfg = mdp2.compose(ground, robot, table, cube, FRANKA_TASK, placement)
-    assert list(task_cfg.scene) == ["ground", "robot", "table", "cube"]
+    placement = RelationPlacement.solve(
+        {table: [IsAnchor()], cube: [On(table)]}, num_envs=NUM_ENVS, seed=7, layout_pool_size=16
+    )
+    task_cfg = mdp2.compose(cube, table, robot, FRANKA_TASK, placement)
+    assert list(task_cfg.scene) == ["cube", "table", "ground", "robot"]
     assert list(task_cfg.events)[-1] == LAYOUT_EVENT_NAME
 
     env = _make_env(task_cfg)
