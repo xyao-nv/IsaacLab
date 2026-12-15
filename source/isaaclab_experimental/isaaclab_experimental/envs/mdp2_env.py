@@ -87,6 +87,7 @@ class MDP2Env:
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
+        scene_cfg.__dict__.update(_task_scene_entities(scene_cfg, cfg.task))
         scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
@@ -253,6 +254,9 @@ class MDP2Env:
             raise ValueError(
                 "With an episode budget, a new task starts a new evaluation: update it with truncate=True."
             )
+        added = mdp2.scene_entities(task).keys() - mdp2.scene_entities(self.cfg.task).keys()
+        if added:
+            raise ValueError(f"The new task brings scene entities {sorted(added)}; the scene cannot change.")
         self._build(task, previous=(self.mdp, self.state))
         self.cfg.task = task
         self._bind()
@@ -491,6 +495,18 @@ def _recorded_cameras(recorders: Sequence[Any]) -> list[str]:
         kind, name, _ = parse_video_source(recorder.source)
         names += [name] if kind == "sensor" else []
     return names
+
+
+def _task_scene_entities(scene_cfg: Any, task: mdp2.TaskCfg) -> dict[str, Any]:
+    """Return the scene entities that the task and its subtasks bring, which the environment adds to the scene's own.
+
+    An entity may not share a name with an entity or a setting of the scene config.
+    """
+    entities = mdp2.scene_entities(task)
+    shared = sorted(name for name in entities if getattr(scene_cfg, name, None) is not None)
+    if shared:
+        raise ValueError(f"The task brings scene entities that the scene config already has: {shared}.")
+    return entities
 
 
 def _without_renderer_graphs(scene_cfg: Any) -> dict[str, CameraCfg]:

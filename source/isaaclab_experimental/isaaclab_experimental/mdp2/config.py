@@ -11,7 +11,7 @@ import dataclasses
 import enum
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from .terms import Term
 
@@ -410,6 +410,9 @@ class TaskCfg:
     subtask's own. The progress of every task is a set of fields that terms read, see :data:`progress`.
     """
 
+    # Scene entities that the task's uses act on, by entity name: asset and sensor configs, such as a RigidObjectCfg,
+    # which the environment adds to its scene. Terms select them by name, as mdp2.Entity(name).
+    scene: dict[str, Any] = field(default_factory=dict)
     actions: dict[str, DirectAction | Action | None] = field(default_factory=dict)
     commands: dict[str, Command | None] = field(default_factory=dict)
     quantities: dict[str, Quantity | None] = field(default_factory=dict)
@@ -487,15 +490,65 @@ progress = TaskSelector()
 """The progress of the task and its subtasks, as fields of one value per world, see :data:`PROGRESS_FIELDS`."""
 
 
-def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) -> TaskCfg:
+@runtime_checkable
+class TaskPart(Protocol):
+    """A part of a task that is not a task config itself, such as an object of the scene or an embodiment: it gives
+    its scene entities and their uses as a partial task config, which :func:`compose` merges with the other parts."""
+
+    def to_task_cfg(self) -> TaskCfg:
+        """Return the part's scene entities and uses as a partial task config."""
+        ...
+
+
+def as_task_cfg(task: TaskCfg | TaskPart) -> TaskCfg:
+    """Return a task config, or the partial task config of a task part."""
+    if isinstance(task, TaskCfg):
+        return task
+    if isinstance(task, TaskPart):
+        return task.to_task_cfg()
+    raise TypeError(f"Expected a TaskCfg or a part with to_task_cfg(), got {type(task).__name__}.")
+
+
+def scene_entities(task: TaskCfg) -> dict[str, Any]:
+    """Return the scene entities of a task and its subtasks, by name, which the environment adds to its scene.
+
+    Subtasks that run together may each bring an entity, but two may not bring different configs under one name.
+    """
+    entities: dict[str, Any] = {}
+    errors = []
+    for owner, name, cfg in _scene_entities(task, ()):
+        if cfg is None:
+            continue
+        if entities.get(name, cfg) is not cfg:
+            errors.append(f"The scene entity '{name}' of '{owner or 'the task'}' differs from an earlier one.")
+            continue
+        entities[name] = cfg
+    if errors:
+        raise ValueError("Conflicting scene entities:\n  " + "\n  ".join(errors))
+    return entities
+
+
+def _scene_entities(task: TaskCfg, path: tuple[str, ...]) -> list[tuple[str, str, Any]]:
+    """Return ``(task path, entity name, config)`` for the scene entities of a task and its subtasks, task first."""
+    found = [(".".join(path), name, cfg) for name, cfg in task.scene.items()]
+    for subtask_name, subtask in task.subtasks.items():
+        found += _scene_entities(subtask, (*path, subtask_name))
+    return found
+
+
+def compose(*tasks: TaskCfg | TaskPart, require: int | None = None, **subtasks: TaskCfg | TaskPart) -> TaskCfg:
     """Run tasks together, in the same worlds and steps.
 
-    Unnamed tasks, such as those of a scene, an embodiment, and a task, merge into one: uses keep the order of the
-    tasks, then their order within each task, and observation groups merge term by term. Two tasks may not both define
-    a use, unless the later one sets it to ``None``, which removes it, or one leaves it ``MISSING``, and only one may
-    say when it is done or hold subtasks. Named tasks become subtasks that run together, and the task is done once
-    ``require`` of them are done (None for all of them). Raises a single ``ValueError`` that lists every conflict.
+    Unnamed tasks, such as those of the objects of a scene, an embodiment, and a task, merge into one: scene entities
+    and uses keep the order of the tasks, then their order within each task, and observation groups merge term by
+    term. A task may be a :class:`TaskPart`, such as a :class:`SceneObject`, which brings its scene entities and their
+    uses. Two tasks may not both define a scene entity or a use, unless the later one sets it to ``None``, which
+    removes it, or one leaves it ``MISSING``, and only one may say when it is done or hold subtasks. Named tasks become
+    subtasks that run together, and the task is done once ``require`` of them are done (None for all of them). Raises a
+    single ``ValueError`` that lists every conflict.
     """
+    tasks = tuple(as_task_cfg(task) for task in tasks)
+    subtasks = {name: as_task_cfg(subtask) for name, subtask in subtasks.items()}
     composed, errors = TaskCfg(), []
     owners: dict[tuple[str, ...], int] = {}  # Task that defines each use
     settings: dict[str, ObservationGroup] = {}  # The settings of each observation group, see group_settings
@@ -511,6 +564,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
             target[name] = use
 
     for index, task in enumerate(tasks):
+        merge(("scene",), composed.scene, task.scene, index)
         merge(("actions",), composed.actions, task.actions, index)
         merge(("commands",), composed.commands, task.commands, index)
         merge(("quantities",), composed.quantities, task.quantities, index)
@@ -544,11 +598,27 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
     return composed
 
 
-def rename(task: TaskCfg, **entities: str) -> TaskCfg:
+def rename(task: TaskCfg | TaskPart, **entities: str) -> TaskCfg:
     """Return a copy of a task whose uses read and write other scene entities, by their old names: with
     ``rename(ARM, robot="left_arm")``, the uses of a part written for an entity ``robot`` act on ``left_arm``, so that
-    a part can appear twice, as subtasks that run together, such as ``compose(left=..., right=...)``."""
-    return _renamed(task, entities)
+    a part can appear twice, as subtasks that run together, such as ``compose(left=..., right=...)``.
+
+    The scene entities that the task brings get the new names too, and so does a prim path that ends in the old name,
+    such as ``{ENV_REGEX_NS}/robot``; other prim paths stay.
+    """
+    return _renamed(as_task_cfg(task), entities)
+
+
+def _renamed_scene(scene: dict[str, Any], entities: dict[str, str]) -> dict[str, Any]:
+    """Return scene entities under their new names, with their prim paths renamed where they end in the old name."""
+    renamed = {}
+    for name, cfg in scene.items():
+        new_name = entities.get(name, name)
+        prim_path = getattr(cfg, "prim_path", None)
+        if new_name != name and isinstance(prim_path, str) and prim_path.endswith(f"/{name}"):
+            cfg = cfg.replace(prim_path=prim_path[: -len(name)] + new_name)
+        renamed[new_name] = cfg
+    return renamed
 
 
 def _renamed(value: Any, entities: dict[str, str]) -> Any:
@@ -561,38 +631,49 @@ def _renamed(value: Any, entities: dict[str, str]) -> Any:
         return Entity(entities.get(value.name, value.name), value.scene) if value.scene else value
     if isinstance(value, dict):
         return {key: _renamed(item, entities) for key, item in value.items()}
+    if isinstance(value, TaskCfg):
+        renamed_task = _renamed_fields(value, entities, skip=("scene",))
+        return dataclasses.replace(renamed_task, scene=_renamed_scene(value.scene, entities))
     if dataclasses.is_dataclass(value) and not isinstance(value, (type, Term, Tunable)):
-        changes = {
-            spec.name: _renamed(getattr(value, spec.name), entities)
-            for spec in dataclasses.fields(value)
-            if spec.init and spec.name not in ("params", "term")
-        }
-        return dataclasses.replace(value, **changes)
+        return _renamed_fields(value, entities)
     return value
 
 
-def sequence(*, repeat: bool = False, tracked: bool = False, **subtasks: TaskCfg) -> TaskCfg:
+def _renamed_fields(value: Any, entities: dict[str, str], skip: tuple[str, ...] = ()) -> Any:
+    """Return a copy of a config dataclass with the scene entities of its fields' selectors renamed."""
+    changes = {
+        spec.name: _renamed(getattr(value, spec.name), entities)
+        for spec in dataclasses.fields(value)
+        if spec.init and spec.name not in ("params", "term", *skip)
+    }
+    return dataclasses.replace(value, **changes)
+
+
+def sequence(*, repeat: bool = False, tracked: bool = False, **subtasks: TaskCfg | TaskPart) -> TaskCfg:
     """Run subtasks one after another, in the same worlds. A subtask starts at the step after the previous one is
     done, and the task is done once the last one is, which keeps running until the episode ends. ``repeat`` and
     ``tracked`` are those of :class:`TaskCfg`, such as for an event of several steps to count beside the task."""
     if not isinstance(repeat, bool) or not isinstance(tracked, bool):
         raise TypeError("'repeat' and 'tracked' are flags of the sequence and cannot name its subtasks")
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE, repeat=repeat, tracked=tracked)
+    subtasks = {name: as_task_cfg(subtask) for name, subtask in subtasks.items()}
+    return TaskCfg(subtasks=subtasks, mode=TaskMode.SEQUENCE, repeat=repeat, tracked=tracked)
 
 
-def choice(weights: dict[str, float] | None = None, **subtasks: TaskCfg) -> TaskCfg:
+def choice(weights: dict[str, float] | None = None, **subtasks: TaskCfg | TaskPart) -> TaskCfg:
     """Run one of the subtasks in each episode and world, drawn at the reset with the relative chances ``weights``,
     even ones if None, such as one skill of several for a policy to learn. The task is done once the drawn subtask is,
     and ``mdp2.progress.<task>.stage`` is the index of the drawn subtask."""
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.CHOICE, weights=weights)
+    subtasks = {name: as_task_cfg(subtask) for name, subtask in subtasks.items()}
+    return TaskCfg(subtasks=subtasks, mode=TaskMode.CHOICE, weights=weights)
 
 
-def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
+def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg | TaskPart) -> TaskCfg:
     """Run each subtask in its own worlds, ``worlds[name]`` of them, or an even share if ``worlds`` is None; the first
     subtasks get one more world when the worlds do not split evenly. A split may be anywhere in a task, such as a step
     of a sequence, and several subtasks that split divide the same worlds: a world runs, of each, the subtask of its
     share."""
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds)
+    subtasks = {name: as_task_cfg(subtask) for name, subtask in subtasks.items()}
+    return TaskCfg(subtasks=subtasks, mode=TaskMode.SPLIT, worlds=worlds)
 
 
 def split_shares(task: TaskCfg, num_worlds: int) -> dict[str, tuple[TaskCfg, int]]:
