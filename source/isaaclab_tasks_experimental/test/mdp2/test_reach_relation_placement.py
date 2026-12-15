@@ -6,7 +6,7 @@
 """Tests composing the MDP2 Franka Reach task with scene objects that a relation solver places.
 
 The objects, the robot, and the task are Isaac Lab's. Only the relations and the placement come from the relation
-solver package, which this test skips without.
+solver distribution, ``isaaclab-arena-relations``, which this test skips without.
 """
 
 import sys
@@ -23,28 +23,19 @@ from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 
-relation_placement = pytest.importorskip("isaaclab_arena.mdp2.placement", reason="needs the relation solver package")
+relation_placement = pytest.importorskip(
+    "isaaclab_arena_relations.mdp2.placement", reason="needs isaaclab-arena-relations"
+)
 
-from isaaclab_arena.relations.placeable_scene_object import PlaceableSceneObject  # noqa: E402
-from isaaclab_arena.relations.relations import IsAnchor, On  # noqa: E402
-from isaaclab_arena.utils.pose import Pose  # noqa: E402
+from isaaclab_arena_relations.placeable_scene_object import PlaceableSceneObject  # noqa: E402
+from isaaclab_arena_relations.relations import IsAnchor, On  # noqa: E402
+from isaaclab_arena_relations.utils.pose import Pose  # noqa: E402
 
 pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
 
 NUM_ENVS = 4
 CUBE_SIZE = 0.05
 TABLE_TOP_Z = 0.0
-
-SOLVER_PACKAGE_MODULES = (
-    "isaaclab_arena.relations",
-    "isaaclab_arena.utils",
-    "isaaclab_arena.mdp2.placement",
-    "isaaclab_arena.mdp2.variations",
-    "isaaclab_arena.variations.sampler_base",
-    "isaaclab_arena.assets.object_type",
-)
-"""The modules of the relation solver package: the solver, its utilities, its MDP2 part, and their enum and sampler
-base. The packages that hold them are part of it too."""
 
 
 def _scene_objects() -> list[PlaceableSceneObject]:
@@ -120,12 +111,6 @@ def test_reach_composes_with_relation_placement():
     finally:
         env.close()
 
-    # Nothing of Arena but the relation solver package was imported.
-    other_modules = []
-    for module in sys.modules:
-        in_package = module.startswith(SOLVER_PACKAGE_MODULES) or any(
-            prefix.startswith(module + ".") for prefix in SOLVER_PACKAGE_MODULES
-        )
-        if module.startswith("isaaclab_arena") and not in_package:
-            other_modules.append(module)
-    assert not other_modules, f"Imported Arena modules outside the relation solver package: {other_modules}"
+    # The relation solver package brings no other part of Arena.
+    arena_modules = [module for module in sys.modules if module.split(".")[0] == "isaaclab_arena"]
+    assert not arena_modules, f"The relation solver package imported Arena modules: {arena_modules}"
