@@ -130,9 +130,7 @@ def test_reach_composes_with_relation_placement():
     cube = mdp2.Object("cube", _cube_cfg())
     table = mdp2.Background("table", _table_cfg(), ground=_ground_cfg())
     robot = mdp2.Robot("robot", FRANKA_ROBOT_CFG)
-    placement = RelationPlacement.solve(
-        {table: [IsAnchor()], cube: [On(table)]}, num_envs=NUM_ENVS, seed=7, layout_pool_size=16
-    )
+    placement = RelationPlacement.solve({table: [IsAnchor()], cube: [On(table)]}, num_envs=NUM_ENVS, seed=7)
     task_cfg = mdp2.compose(cube, table, robot, FRANKA_TASK, placement)
     assert list(task_cfg.scene) == ["cube", "table", "ground", "robot"]
     assert list(task_cfg.events)[-1] == LAYOUT_EVENT_NAME
@@ -140,7 +138,7 @@ def test_reach_composes_with_relation_placement():
     env = _make_env(task_cfg)
     try:
         env.reset()
-        # Each world starts from one of the solved layouts, with the cube on the table.
+        # Each world starts from the layout that the placement event gave it, with the cube on the table.
         t_E_C = _cube_positions(env)
         t_E_layouts = torch.tensor(
             [layout.poses["cube"].position_xyz for layout in placement.layouts], device=env.device
